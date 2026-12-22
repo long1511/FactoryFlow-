@@ -30,6 +30,12 @@ jobs:
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             deploy/monitoring/factoryflow-rules.yaml
+      - name: Helm chart lint and schema check
+        run: |
+          helm lint deploy/helm/factoryflow --set secrets.postgresPassword=x --set secrets.jwtKey=$(printf 'k%.0s' $(seq 1 40))
+          helm template ff deploy/helm/factoryflow --set secrets.postgresPassword=x --set secrets.jwtKey=$(printf 'k%.0s' $(seq 1 40))             | kubeconform -strict -summary -kubernetes-version 1.30.0
+          # the chart must refuse to render without real secrets
+          if helm template ff deploy/helm/factoryflow > /dev/null 2>&1; then echo "chart rendered without secrets" >&2; exit 1; fi
       - name: Lint alert rules with promtool
         run: |
           curl -fsSL https://github.com/prometheus/prometheus/releases/download/v2.54.1/prometheus-2.54.1.linux-amd64.tar.gz | tar xz
@@ -94,6 +100,44 @@ jobs:
           kubectl -n factoryflow get all,pvc,events --sort-by=.lastTimestamp || true
           kubectl -n factoryflow logs deployment/api --tail=100 || true
           kubectl -n factoryflow logs job/migrate --tail=100 || true
+
+  helm:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build images
+        run: |
+          docker build -t factoryflow-api:ci backend
+          docker build -t factoryflow-web:ci --build-arg API_URL=http://api:8080 frontend
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: helm
+      - name: Load images
+        run: kind load docker-image factoryflow-api:ci factoryflow-web:ci --name helm
+      - name: helm install (migration runs as a post-install hook)
+        run: |
+          helm upgrade --install factoryflow deploy/helm/factoryflow -n factoryflow --create-namespace             -f deploy/helm/factoryflow/values-ci.yaml             --set secrets.postgresPassword="$(openssl rand -hex 16)" --set secrets.jwtKey="$(openssl rand -hex 32)"             --wait --timeout 10m
+          kubectl -n factoryflow get pods
+      - name: Smoke test
+        run: |
+          kubectl -n factoryflow port-forward svc/web 3000:3000 > /tmp/pf.log 2>&1 &
+          scripts/smoke-test.sh http://localhost:3000
+      - name: helm upgrade (pre-upgrade migration hook) and helm rollback
+        run: |
+          helm upgrade factoryflow deploy/helm/factoryflow -n factoryflow -f deploy/helm/factoryflow/values-ci.yaml             --reuse-values --set redis.maxmemory=96mb --wait --timeout 10m
+          kubectl -n factoryflow get deployment redis -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -q 96mb
+          helm rollback factoryflow 1 -n factoryflow --wait --timeout 5m
+          kubectl -n factoryflow get deployment redis -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -q 64mb
+          helm history factoryflow -n factoryflow
+          kubectl -n factoryflow port-forward svc/web 3001:3000 > /tmp/pf2.log 2>&1 &
+          scripts/smoke-test.sh http://localhost:3001
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n factoryflow get all,jobs,events --sort-by=.lastTimestamp || true
+          kubectl -n factoryflow logs job/migrate --tail=100 || true
+          kubectl -n factoryflow logs deployment/api --tail=100 || true
 
   monitoring:
     needs: lint

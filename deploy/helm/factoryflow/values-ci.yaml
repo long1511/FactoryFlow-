@@ -1,0 +1,11 @@
+# kind cluster in CI: local images, one replica each, no ingress controller.
+image:
+  api: { tag: ci }
+  web: { tag: ci }
+api:
+  replicas: 1
+  autoscaling: { enabled: false }
+web:
+  replicas: 1
+ingress:
+  enabled: false

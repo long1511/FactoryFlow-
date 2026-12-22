@@ -139,6 +139,7 @@ Demo users (password `password123`): `planner@`, `operator@`, `admin@factoryflow
 | Path | What |
 | --- | --- |
 | `deploy/k8s/` | Kustomize base + `ci` / `prod` overlays: PostgreSQL StatefulSet, Redis, API and web Deployments, migration Job, backup CronJob, Ingress, HPA, PodDisruptionBudgets, NetworkPolicies |
+| `deploy/helm/factoryflow/` | Helm chart of the same stack: values for images, replicas, autoscaling, secrets (or `existingSecret`), ingress, network policies, backups; migration as a `post-install,pre-upgrade` hook; refuses to render without secrets |
 | `deploy/monitoring/` | kube-prometheus-stack values and `PrometheusRule` alerts (degraded deployment, crash loop, memory near limit, backup failed / too old, volume almost full) |
 | `deploy/ansible/` | Playbook for a fresh Ubuntu 24.04 host: packages, automatic security updates, firewall, deploy user with limited sudo, SSH hardening, Docker with log rotation, nginx access log without static assets |
 | `scripts/` | `deploy.sh` (ordered rollout), `smoke-test.sh` (login → order → release → dashboard) |
@@ -153,8 +154,9 @@ The **Deploy** workflow (`.github/workflows/deploy.yml`) runs on every push:
 1. **lint** – ShellCheck, `kubeconform` on both rendered overlays and the CRD, `promtool check rules`, `ansible-lint`.
 2. **kubernetes** – builds the images, creates a kind cluster, runs `deploy.sh`, smoke-tests through the web front,
    pushes a broken image to prove the old pods keep serving, rolls back, and runs a real backup.
-3. **monitoring** – installs kube-prometheus-stack and checks Prometheus has loaded the alert rules.
-4. **ansible** – converges the playbook on a fresh Ubuntu container, runs it again and requires zero changes,
+3. **helm** – installs the chart on kind (migration hook), smoke-tests, upgrades (pre-upgrade hook), rolls back and smoke-tests again.
+4. **monitoring** – installs kube-prometheus-stack and checks Prometheus has loaded the alert rules.
+5. **ansible** – converges the playbook on a fresh Ubuntu container, runs it again and requires zero changes,
    then verifies `sshd -t`, `nginx -t`, `visudo -c` and the docker log rotation.
 
 ## Tests
