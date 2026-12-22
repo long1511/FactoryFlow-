@@ -18,5 +18,6 @@ if [ "$SIZE" -lt 1024 ]; then
   exit 1
 fi
 
-ls -1t "$BACKUP_DIR"/*.sql.gz | tail -n +$((KEEP + 1)) | xargs -r rm -f
+# File names embed a sortable UTC timestamp, so a reverse name sort is newest first.
+find "$BACKUP_DIR" -maxdepth 1 -name "*.sql.gz" | sort -r | tail -n +$((KEEP + 1)) | xargs -r rm -f
 echo "backup ok: $FILE ($SIZE bytes), keeping last $KEEP"
