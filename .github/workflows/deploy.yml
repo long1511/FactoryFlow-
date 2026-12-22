@@ -132,7 +132,7 @@ jobs:
       - name: Start a fresh Ubuntu 24.04 target
         run: |
           docker run -d --name app-01 ubuntu:24.04 sleep infinity
-          docker exec app-01 bash -c 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq python3 python3-apt'
+          docker exec app-01 bash -c 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq python3 python3-apt sudo'
       - name: Install Ansible
         run: pip install --quiet ansible
       - name: Converge
