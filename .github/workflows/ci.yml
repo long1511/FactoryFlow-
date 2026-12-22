@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: factory
+          POSTGRES_PASSWORD: factory
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U factory" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore
+      - name: Build (warnings are errors)
+        run: dotnet build --no-restore -c Release
+      - name: Tests (SQLite)
+        run: dotnet test --no-build -c Release --logger "console;verbosity=normal"
+      - name: Tests (PostgreSQL, migrations + schema check)
+        env:
+          TEST_POSTGRES: Host=localhost;Username=factory;Password=factory
+        run: dotnet test --no-build -c Release --logger "console;verbosity=normal"
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the stack
+        run: docker compose up -d --build
+      - name: Smoke test through Next.js
+        run: |
+          for i in $(seq 1 60); do curl -fs localhost:3000/login > /dev/null && break; sleep 2; done
+          for i in $(seq 1 30); do
+            TOKEN=$(curl -fs -X POST localhost:3000/api/auth/login -H 'Content-Type: application/json' \
+              -d '{"email":"planner@factoryflow.test","password":"password123"}' | jq -r .accessToken) && break; sleep 2
+          done
+          H="Authorization: Bearer $TOKEN"
+          DUE=$(date -d '+3 days' +%F)
+          CODE=$(curl -fs -X POST localhost:3000/api/production-orders -H "$H" -H 'Content-Type: application/json' \
+            -d "{\"productId\":1,\"quantity\":2,\"dueDate\":\"$DUE\"}" | jq -r .code)
+          curl -fs -X POST localhost:3000/api/production-orders/$CODE/release -H "$H" | jq -e '.status == "Released"'
+          curl -fs localhost:3000/api/dashboard -H "$H" | jq -e '.ordersByStatus.Released == 1'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs

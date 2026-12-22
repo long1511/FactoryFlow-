@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: factory
+      POSTGRES_PASSWORD: factory
+      POSTGRES_DB: factoryflow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory -d factoryflow"]
+      interval: 2s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+
+  backend:
+    build: ./backend
+    environment:
+      ConnectionStrings__Default: Host=db;Database=factoryflow;Username=factory;Password=factory
+      ConnectionStrings__Redis: redis:6379
+      Jwt__Key: ${JWT_KEY:-change-me-in-production-at-least-32-chars}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        API_URL: http://backend:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
