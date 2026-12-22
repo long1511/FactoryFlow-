@@ -4,8 +4,11 @@ kind: PersistentVolumeClaim
 metadata:
   name: backups
   labels: {{- include "factoryflow.labels" . | nindent 4 }}
+  # Created once as a hook: Helm neither waits for it to bind (storage classes with
+  # WaitForFirstConsumer only bind when the first backup runs) nor deletes it on uninstall.
   annotations:
-    helm.sh/resource-policy: keep # never delete backups with `helm uninstall`
+    helm.sh/hook: post-install
+    helm.sh/hook-weight: "-5"
 spec:
   accessModes: ["ReadWriteOnce"]
   resources:
