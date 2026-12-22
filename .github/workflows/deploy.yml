@@ -139,7 +139,11 @@ jobs:
         working-directory: deploy/ansible
         run: |
           printf '[app_servers]\napp-01 ansible_connection=community.docker.docker\n' > inventory.ini
-          ansible-playbook site.yml -e manage_services=false -e manage_firewall=false
+          set -o pipefail
+          if ! ansible-playbook site.yml -e manage_services=false -e manage_firewall=false | tee /tmp/converge.log; then
+            grep -E -A8 '^(fatal|failed):' /tmp/converge.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
       - name: Second run changes nothing (idempotent)
         working-directory: deploy/ansible
         run: |
