@@ -1,0 +1,22 @@
+- name: Create deploy user
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    shell: /bin/bash
+    create_home: true
+
+- name: Install deploy user's SSH key
+  when: deploy_ssh_public_key | length > 0
+  ansible.posix.authorized_key:
+    user: "{{ deploy_user }}"
+    key: "{{ deploy_ssh_public_key }}"
+    exclusive: true
+
+# Deploy user may only restart the app stack, not run arbitrary commands as root,
+# and is deliberately NOT in the docker group (docker group = root on the host).
+- name: Limited sudo rules for deploy user
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/{{ deploy_user }}"
+    mode: "0440"
+    content: |
+      {{ deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl restart docker, /usr/bin/docker compose -f /srv/app/docker-compose.yml *
+    validate: /usr/sbin/visudo -cf %s

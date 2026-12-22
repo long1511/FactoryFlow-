@@ -1,0 +1,5 @@
+- name: Restart docker
+  when: manage_services | bool
+  ansible.builtin.service:
+    name: docker
+    state: restarted

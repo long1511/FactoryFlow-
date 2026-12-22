@@ -1,0 +1,5 @@
+- name: Reload nginx
+  when: manage_services | bool
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded

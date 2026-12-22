@@ -4,6 +4,7 @@
 ![.NET](https://img.shields.io/badge/ASP.NET_Core-8-512BD4)
 ![Next.js](https://img.shields.io/badge/Next.js-14_+_TypeScript-black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
+![Deploy](https://github.com/long1511/FactoryFlow-/actions/workflows/deploy.yml/badge.svg)
 
 A digital-transformation style system for a furniture workshop: planners create **production orders**,
 release them (which issues the **bill of materials** from the warehouse), operators run and report them,
@@ -132,6 +133,29 @@ cd frontend && npm install && npm run dev                  # http://localhost:30
 ```
 
 Demo users (password `password123`): `planner@`, `operator@`, `admin@factoryflow.test`.
+
+## Infrastructure (deploy/)
+
+| Path | What |
+| --- | --- |
+| `deploy/k8s/` | Kustomize base + `ci` / `prod` overlays: PostgreSQL StatefulSet, Redis, API and web Deployments, migration Job, backup CronJob, Ingress, HPA, PodDisruptionBudgets, NetworkPolicies |
+| `deploy/monitoring/` | kube-prometheus-stack values and `PrometheusRule` alerts (degraded deployment, crash loop, memory near limit, backup failed / too old, volume almost full) |
+| `deploy/ansible/` | Playbook for a fresh Ubuntu 24.04 host: packages, automatic security updates, firewall, deploy user with limited sudo, SSH hardening, Docker with log rotation, nginx access log without static assets |
+| `scripts/` | `deploy.sh` (ordered rollout), `smoke-test.sh` (login → order → release → dashboard) |
+| `docs/RUNBOOK.md` | deploy, rollback, backup / restore, incident checklist |
+
+Pods run as non-root with a read-only root filesystem, dropped capabilities and seccomp; readiness checks the
+database while liveness only checks the process, so a database outage removes pods from rotation instead of
+restarting them in a loop. Rolling updates use `maxUnavailable: 0`.
+
+The **Deploy** workflow (`.github/workflows/deploy.yml`) runs on every push:
+
+1. **lint** – ShellCheck, `kubeconform` on both rendered overlays and the CRD, `promtool check rules`, `ansible-lint`.
+2. **kubernetes** – builds the images, creates a kind cluster, runs `deploy.sh`, smoke-tests through the web front,
+   pushes a broken image to prove the old pods keep serving, rolls back, and runs a real backup.
+3. **monitoring** – installs kube-prometheus-stack and checks Prometheus has loaded the alert rules.
+4. **ansible** – converges the playbook on a fresh Ubuntu container, runs it again and requires zero changes,
+   then verifies `sshd -t`, `nginx -t`, `visudo -c` and the docker log rotation.
 
 ## Tests
 

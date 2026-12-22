@@ -1,0 +1,8 @@
+timezone: Asia/Ho_Chi_Minh
+deploy_user: deploy
+deploy_ssh_public_key: ""
+# Containers have no systemd / kernel firewall: CI turns these off, real servers keep them on.
+manage_services: true
+manage_firewall: true
+ssh_allowed_ports: [22]
+web_ports: [80, 443]

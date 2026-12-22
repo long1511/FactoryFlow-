@@ -1,0 +1,9 @@
+# Managed by Ansible
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+MaxAuthTries 3
+LoginGraceTime 30
+X11Forwarding no
+AllowUsers {{ deploy_user }} {{ ansible_user | default('ubuntu') }}

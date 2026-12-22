@@ -1,0 +1,25 @@
+- name: Install nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Decide which requests are worth logging
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/00-loggable.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible: drop successful hits on static assets from the access log,
+      # keep every 4xx/5xx and every dynamic request.
+      map "$status:$uri" $loggable {
+          ~^[23]\d\d:.*\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|map)$ 0;
+          default 1;
+      }
+  notify: Reload nginx
+
+- name: Use the filter in the access log
+  ansible.builtin.lineinfile:
+    path: /etc/nginx/nginx.conf
+    regexp: '^\s*access_log\s+/var/log/nginx/access\.log'
+    line: "\taccess_log /var/log/nginx/access.log combined if=$loggable;"
+    validate: /usr/sbin/nginx -t -c %s
+  notify: Reload nginx

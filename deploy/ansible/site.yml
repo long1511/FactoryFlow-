@@ -1,0 +1,12 @@
+# Prepare a fresh Ubuntu 24.04 server to host containerised apps.
+#   ansible-playbook site.yml --limit app-01
+# Safe to re-run: every task is idempotent (CI runs it twice and requires 0 changes the second time).
+- name: Base server setup
+  hosts: app_servers
+  become: true
+  roles:
+    - base
+    - users
+    - ssh
+    - docker
+    - nginx_logs

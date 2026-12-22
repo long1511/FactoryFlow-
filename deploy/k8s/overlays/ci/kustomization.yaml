@@ -1,0 +1,21 @@
+# kind cluster in CI: images loaded locally, one replica each to fit the runner.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: factoryflow-api
+    newTag: ci
+  - name: factoryflow-web
+    newTag: ci
+patches:
+  - target: { kind: Deployment, name: "api|web" }
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target: { kind: HorizontalPodAutoscaler, name: api }
+    patch: |
+      - op: replace
+        path: /spec/minReplicas
+        value: 1

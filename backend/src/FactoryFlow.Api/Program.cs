@@ -80,7 +80,10 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHealthChecks("/health");
 
-if (config.GetValue("Database:MigrateOnStartup", true))
+// `--migrate-only`: apply migrations + seed, then exit. Used by the Kubernetes migration Job so that
+// several API replicas never race on the same migration.
+var migrateOnly = args.Contains("--migrate-only");
+if (migrateOnly || config.GetValue("Database:MigrateOnStartup", true))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -88,6 +91,7 @@ if (config.GetValue("Database:MigrateOnStartup", true))
     else await db.Database.EnsureCreatedAsync();
     if (config.GetValue("Database:Seed", true)) await Seed.RunAsync(db);
 }
+if (migrateOnly) return;
 
 app.Run();
 

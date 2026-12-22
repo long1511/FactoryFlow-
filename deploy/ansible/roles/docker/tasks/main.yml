@@ -1,0 +1,24 @@
+- name: Install Docker engine and compose plugin
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2]
+    state: present
+
+- name: Docker daemon config (rotate container logs so disks never fill up)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "10m", "max-file": "3" },
+        "live-restore": true
+      }
+  notify: Restart docker
+
+- name: App directory owned by root
+  ansible.builtin.file:
+    path: /srv/app
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"

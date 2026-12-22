@@ -1,0 +1,5 @@
+- name: Reload ssh
+  when: manage_services | bool
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded

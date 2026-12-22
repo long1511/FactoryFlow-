@@ -1,0 +1,51 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: factoryflow
+  namespace: monitoring
+spec:
+  groups:
+    - name: factoryflow.availability
+      rules:
+        - alert: FactoryFlowDeploymentDegraded
+          expr: |
+            kube_deployment_status_replicas_available{namespace="factoryflow"}
+              < kube_deployment_spec_replicas{namespace="factoryflow"}
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.deployment }} has fewer ready replicas than desired for 10 minutes"
+        - alert: FactoryFlowPodCrashLooping
+          expr: increase(kube_pod_container_status_restarts_total{namespace="factoryflow"}[15m]) > 3
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ $labels.pod }} restarted more than 3 times in 15 minutes"
+        - alert: FactoryFlowContainerMemoryNearLimit
+          expr: |
+            max by (pod, container) (container_memory_working_set_bytes{namespace="factoryflow", container!=""})
+              / max by (pod, container) (kube_pod_container_resource_limits{namespace="factoryflow", resource="memory"})
+              > 0.9
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.pod }}/{{ $labels.container }} uses over 90% of its memory limit"
+    - name: factoryflow.data
+      rules:
+        - alert: FactoryFlowBackupFailed
+          expr: kube_job_status_failed{namespace="factoryflow", job_name=~"pg-backup.*"} > 0
+          labels: { severity: critical }
+          annotations:
+            summary: "PostgreSQL backup job {{ $labels.job_name }} failed"
+        - alert: FactoryFlowBackupTooOld
+          expr: time() - max(kube_job_status_completion_time{namespace="factoryflow", job_name=~"pg-backup.*"}) > 26 * 3600
+          labels: { severity: critical }
+          annotations:
+            summary: "No successful PostgreSQL backup in the last 26 hours"
+        - alert: FactoryFlowVolumeAlmostFull
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace="factoryflow"}
+              / kubelet_volume_stats_capacity_bytes{namespace="factoryflow"} < 0.15
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "Volume {{ $labels.persistentvolumeclaim }} has less than 15% free space"

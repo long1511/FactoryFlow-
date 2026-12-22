@@ -1,0 +1,156 @@
+name: Deploy
+
+# Infrastructure checks: lint manifests and scripts, deploy the whole stack to a throwaway
+# Kubernetes cluster (kind), rehearse a failed release + rollback and a backup, install the
+# monitoring stack with our alert rules, and converge the Ansible playbook twice on a fresh Ubuntu.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        run: shellcheck scripts/*.sh deploy/k8s/base/backup.sh
+      - name: Install kubeconform
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          sudo mv kubeconform /usr/local/bin/
+      - name: Render and validate Kubernetes manifests
+        run: |
+          cp deploy/k8s/base/secrets.env.example deploy/k8s/base/secrets.env
+          for overlay in ci prod; do
+            echo "--- $overlay"
+            kubectl kustomize deploy/k8s/overlays/$overlay | kubeconform -strict -summary -kubernetes-version 1.30.0
+          done
+          kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            deploy/monitoring/factoryflow-rules.yaml
+      - name: Lint alert rules with promtool
+        run: |
+          curl -fsSL https://github.com/prometheus/prometheus/releases/download/v2.54.1/prometheus-2.54.1.linux-amd64.tar.gz | tar xz
+          yq '.spec' deploy/monitoring/factoryflow-rules.yaml > /tmp/rules.yaml
+          ./prometheus-2.54.1.linux-amd64/promtool check rules /tmp/rules.yaml
+      - name: ansible-lint
+        run: |
+          pip install --quiet ansible ansible-lint
+          cd deploy/ansible && ansible-lint site.yml
+
+  kubernetes:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build images
+        run: |
+          docker build -t factoryflow-api:ci backend
+          docker build -t factoryflow-web:ci --build-arg API_URL=http://api:8080 frontend
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: factoryflow
+      - name: Load images into the cluster
+        run: kind load docker-image factoryflow-api:ci factoryflow-web:ci --name factoryflow
+      - name: Generate secrets
+        run: |
+          PW=$(openssl rand -hex 16)
+          cat > deploy/k8s/base/secrets.env <<ENV
+          POSTGRES_USER=factory
+          POSTGRES_PASSWORD=$PW
+          POSTGRES_DB=factoryflow
+          ConnectionStrings__Default=Host=postgres;Database=factoryflow;Username=factory;Password=$PW
+          Jwt__Key=$(openssl rand -hex 32)
+          ENV
+          sed -i 's/^ *//' deploy/k8s/base/secrets.env
+      - name: Deploy
+        run: scripts/deploy.sh ci
+      - name: Smoke test
+        run: |
+          kubectl -n factoryflow port-forward svc/web 3000:3000 > /tmp/pf.log 2>&1 &
+          scripts/smoke-test.sh http://localhost:3000
+      - name: Failed release keeps serving, then rollback
+        run: |
+          kubectl -n factoryflow set image deployment/api api=factoryflow-api:does-not-exist
+          if kubectl -n factoryflow rollout status deployment/api --timeout=60s; then
+            echo "bad image should not become ready" >&2; exit 1
+          fi
+          # maxUnavailable=0: the old pod is still serving traffic during the broken rollout
+          scripts/smoke-test.sh http://localhost:3000
+          kubectl -n factoryflow rollout undo deployment/api
+          kubectl -n factoryflow rollout status deployment/api --timeout=120s
+          scripts/smoke-test.sh http://localhost:3000
+      - name: Backup job
+        run: |
+          kubectl -n factoryflow create job backup-now --from=cronjob/pg-backup
+          kubectl -n factoryflow wait --for=condition=complete job/backup-now --timeout=120s
+          kubectl -n factoryflow logs job/backup-now | tee /tmp/backup.log
+          grep -q 'backup ok' /tmp/backup.log
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n factoryflow get all,pvc,events --sort-by=.lastTimestamp || true
+          kubectl -n factoryflow logs deployment/api --tail=100 || true
+          kubectl -n factoryflow logs job/migrate --tail=100 || true
+
+  monitoring:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: monitoring
+      - name: Install kube-prometheus-stack
+        run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          kubectl create namespace monitoring
+          kubectl -n monitoring create secret generic grafana-admin \
+            --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -hex 12)"
+          helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring \
+            -f deploy/monitoring/values.yaml --set alertmanager.enabled=false --wait --timeout 10m
+      - name: Alert rules are accepted and loaded by Prometheus
+        run: |
+          kubectl apply -f deploy/monitoring/factoryflow-rules.yaml
+          kubectl -n monitoring port-forward svc/prometheus-operated 9090:9090 > /tmp/pf.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS localhost:9090/api/v1/rules | jq -e '[.data.groups[].name] | index("factoryflow.data") != null' > /dev/null; then
+              curl -fsS localhost:9090/api/v1/rules | jq -r '.data.groups[] | select(.name | startswith("factoryflow")) | .name + ": " + ([.rules[].name] | join(", "))'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "rules not loaded" >&2; exit 1
+
+  ansible:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a fresh Ubuntu 24.04 target
+        run: |
+          docker run -d --name app-01 ubuntu:24.04 sleep infinity
+          docker exec app-01 bash -c 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq python3 python3-apt'
+      - name: Install Ansible
+        run: pip install --quiet ansible
+      - name: Converge
+        working-directory: deploy/ansible
+        run: |
+          printf '[app_servers]\napp-01 ansible_connection=community.docker.docker\n' > inventory.ini
+          ansible-playbook site.yml -e manage_services=false -e manage_firewall=false
+      - name: Second run changes nothing (idempotent)
+        working-directory: deploy/ansible
+        run: |
+          ansible-playbook site.yml -e manage_services=false -e manage_firewall=false | tee /tmp/second.log
+          grep -E 'app-01 +: ok=[0-9]+ +changed=0 ' /tmp/second.log
+      - name: Verify the server state
+        run: |
+          docker exec app-01 id deploy
+          docker exec app-01 sshd -t
+          docker exec app-01 nginx -t
+          docker exec app-01 grep -q 'if=$loggable' /etc/nginx/nginx.conf
+          docker exec app-01 grep -q '"max-size": "10m"' /etc/docker/daemon.json
+          docker exec app-01 visudo -c
+          if docker exec app-01 id -nG deploy | grep -qw docker; then echo 'deploy must not be in the docker group' >&2; exit 1; fi
