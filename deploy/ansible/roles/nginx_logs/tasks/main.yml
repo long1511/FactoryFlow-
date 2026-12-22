@@ -21,5 +21,10 @@
     path: /etc/nginx/nginx.conf
     regexp: '^\s*access_log\s+/var/log/nginx/access\.log'
     line: "\taccess_log /var/log/nginx/access.log combined if=$loggable;"
-    validate: /usr/sbin/nginx -t -c %s
   notify: Reload nginx
+
+# nginx.conf includes files by relative path, so it cannot be validated as a temp copy:
+# check the real config before any reload happens.
+- name: Validate nginx configuration
+  ansible.builtin.command: /usr/sbin/nginx -t
+  changed_when: false
