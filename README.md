@@ -1,6 +1,6 @@
 # FactoryFlow: production orders & materials for a small factory
 
-![CI](https://github.com/long1511/FactoryFlow/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/long1511/FactoryFlow-/actions/workflows/ci.yml/badge.svg)
 ![.NET](https://img.shields.io/badge/ASP.NET_Core-8-512BD4)
 ![Next.js](https://img.shields.io/badge/Next.js-14_+_TypeScript-black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
