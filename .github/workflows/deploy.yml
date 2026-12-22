@@ -135,9 +135,13 @@ jobs:
       - name: Diagnostics on failure
         if: failure()
         run: |
-          kubectl -n factoryflow get all,jobs,events --sort-by=.lastTimestamp || true
-          kubectl -n factoryflow logs job/migrate --tail=100 || true
-          kubectl -n factoryflow logs deployment/api --tail=100 || true
+          {
+            helm status factoryflow -n factoryflow 2>&1 | head -15
+            kubectl -n factoryflow get pods,jobs 2>&1
+            kubectl -n factoryflow get events --sort-by=.lastTimestamp 2>&1 | tail -25
+            kubectl -n factoryflow logs job/migrate --tail=30 2>&1
+            kubectl -n factoryflow logs deployment/api --tail=30 2>&1
+          } | while IFS= read -r line; do echo "::error::$line"; done
 
   monitoring:
     needs: lint
