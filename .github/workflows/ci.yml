@@ -74,4 +74,7 @@ jobs:
           curl -fs localhost:3000/api/dashboard -H "$H" | jq -e '.ordersByStatus.Released == 1'
       - name: Logs on failure
         if: failure()
-        run: docker compose logs
+        run: |
+          docker compose ps
+          docker compose logs --tail=40 backend frontend 2>&1 | while IFS= read -r line; do echo "::error::$line"; done
+          curl -s -i -X POST localhost:3000/api/auth/login -H 'Content-Type: application/json'             -d '{"email":"planner@factoryflow.test","password":"password123"}' | head -20 | while IFS= read -r line; do echo "::error::login> $line"; done
