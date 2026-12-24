@@ -35,15 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Trivy filesystem scan (NuGet + npm lockfiles, IaC misconfig)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: fs
-          scanners: vuln,misconfig
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          skip-dirs: deploy/k8s/overlays
+      - name: Trivy filesystem scan (NuGet + npm lockfiles, Dockerfiles, Kubernetes manifests)
+        run: |
+          docker run --rm -v "$PWD:/src" aquasec/trivy:0.57.1 fs /src --scanners vuln,misconfig             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress --format table | tee /tmp/fs.txt
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 8.0.x }
       - name: dotnet vulnerable packages
@@ -64,10 +58,15 @@ jobs:
         run: docker compose up -d --build
       - name: Scan images with Trivy
         run: |
-          for img in $(docker compose images --format json | jq -r '.[] | select(.Repository | test("factoryflow")) | .Repository + ":" + .Tag'); do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.1 image \
-              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$img"
+          fail=0
+          for img in $(docker compose images --format json | jq -r '.[] | select(.Repository | test("factoryflow")) | .Repository + ":" + .Tag' | sort -u); do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.1 image               --severity HIGH,CRITICAL --ignore-unfixed --no-progress --format json "$img" > /tmp/trivy.json
+            jq -r --arg img "$img" '.Results[]? | .Target as $t | .Vulnerabilities[]? | "::error::\($img) \($t): \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion) \(.Severity) \(.VulnerabilityID)"' /tmp/trivy.json | sort -u | head -30
+            n=$(jq '[.Results[]?.Vulnerabilities[]?] | length' /tmp/trivy.json)
+            echo "$img: $n HIGH/CRITICAL fixable"
+            [ "$n" = 0 ] || fail=1
           done
+          exit $fail
       - name: Wait for the app
         run: |
           for _ in $(seq 1 60); do curl -fs localhost:3000/login > /dev/null && break; sleep 2; done
