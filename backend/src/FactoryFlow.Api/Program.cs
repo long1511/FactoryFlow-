@@ -5,11 +5,27 @@ using FactoryFlow.Api.Common;
 using FactoryFlow.Api.Data;
 using FactoryFlow.Api.Features;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+
+// Do not advertise the server stack (ZAP finding FF-SEC-04).
+builder.WebHost.ConfigureKestrel(o => o.AddServerHeader = false);
+
+// The API sits behind the Next.js proxy / ingress: take the client IP from X-Forwarded-For, but only the
+// entry added by our own proxy (ForwardLimit = 1), so a spoofed header cannot dodge the login rate limit.
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.ForwardLimit = 1;
+    o.KnownNetworks.Clear();
+    o.KnownProxies.Clear();
+    foreach (var cidr in config.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"])
+        o.KnownNetworks.Add(Microsoft.AspNetCore.HttpOverrides.IPNetwork.Parse(cidr));
+});
 
 // Database: PostgreSQL in Docker/production, SQLite for quick local runs.
 var connection = config.GetConnectionString("Default") ?? "Data Source=factoryflow.db";
@@ -66,7 +82,18 @@ builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
+app.Use(async (ctx, next) =>
+{
+    // Defence in depth for API responses (JSON, never framed, never cached when they carry tokens or data).
+    var h = ctx.Response.Headers;
+    h["X-Content-Type-Options"] = "nosniff";
+    h["X-Frame-Options"] = "DENY";
+    h["Referrer-Policy"] = "no-referrer";
+    h["Cache-Control"] = "no-store";
+    await next();
+});
 app.UseStatusCodePages();
 if (app.Environment.IsDevelopment())
 {

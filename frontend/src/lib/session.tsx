@@ -18,15 +18,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    if (!tokenStore.get()) {
-      setReady(true)
-      return
+    let active = true
+    const restore = async () => {
+      try {
+        if (tokenStore.get()) {
+          const me = await api.me()
+          if (active) setUser(me)
+        }
+      } catch {
+        tokenStore.set(null)
+      } finally {
+        if (active) setReady(true)
+      }
     }
-    api
-      .me()
-      .then(setUser)
-      .catch(() => tokenStore.set(null))
-      .finally(() => setReady(true))
+    void restore()
+    return () => {
+      active = false
+    }
   }, [])
 
   const login = useCallback(async (email: string, password: string) => {

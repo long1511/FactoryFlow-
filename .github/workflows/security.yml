@@ -1,0 +1,86 @@
+name: Security
+
+# Shift-left security checks on every push: secret scanning, SAST, SCA (dependencies + images),
+# DAST (ZAP baseline) and black-box API security tests against the running stack.
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 1 * * 1" # weekly: new CVEs appear without code changes
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: gitleaks (full history)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --redact --verbose
+
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep (C#, TypeScript, secrets, OWASP Top 10)
+        run: |
+          pip install --quiet semgrep
+          semgrep scan --config p/csharp --config p/typescript --config p/secrets --config p/owasp-top-ten \
+            --severity ERROR --error --metrics=off
+
+  sca:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy filesystem scan (NuGet + npm lockfiles, IaC misconfig)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-dirs: deploy/k8s/overlays
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - name: dotnet vulnerable packages
+        working-directory: backend
+        run: |
+          dotnet restore
+          dotnet list package --vulnerable --include-transitive | tee /tmp/vuln.txt
+          if grep -q '>' /tmp/vuln.txt; then echo 'vulnerable NuGet packages found' >&2; exit 1; fi
+      - name: npm audit (production dependencies)
+        working-directory: frontend
+        run: npm ci && npm audit --omit=dev --audit-level=high
+
+  dast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack
+        run: docker compose up -d --build
+      - name: Scan images with Trivy
+        run: |
+          for img in $(docker compose images --format json | jq -r '.[] | select(.Repository | test("factoryflow")) | .Repository + ":" + .Tag'); do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.1 image \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$img"
+          done
+      - name: Wait for the app
+        run: |
+          for _ in $(seq 1 60); do curl -fs localhost:3000/login > /dev/null && break; sleep 2; done
+          for _ in $(seq 1 30); do curl -fs -X POST localhost:3000/api/auth/login -H 'Content-Type: application/json' \
+            -d '{"email":"planner@factoryflow.test","password":"password123"}' > /dev/null && break; sleep 2; done
+      - name: API security tests (OWASP API Top 10)
+        run: python3 security/api_security.py http://localhost:3000
+      - name: OWASP ZAP baseline
+        run: |
+          docker run --rm --network host -v "$PWD/security:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://localhost:3000 -c zap-rules.tsv -r zap-report.html -I
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-report
+          path: security/zap-report.html
