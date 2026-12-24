@@ -81,8 +81,12 @@ codes = [call("POST", "/api/auth/login", {"email": "rate@factoryflow.test", "pas
 check("API4 login rate limit returns 429 even with spoofed X-Forwarded-For", 429 in codes, f"codes {codes}")
 
 width = max(len(n) for n, _, _ in results)
+import os
+gha = os.getenv("GITHUB_ACTIONS") == "true"
 for name, ok, detail in results:
     print(f"{'PASS' if ok else 'FAIL'}  {name.ljust(width)}  {detail}")
+    if gha and not ok:
+        print(f"::error::FAIL {name} {detail}")
 failed = [n for n, ok, _ in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")
 sys.exit(1 if failed else 0)
