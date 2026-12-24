@@ -8,6 +8,8 @@ RUN dotnet publish src/FactoryFlow.Api/FactoryFlow.Api.csproj -c Release -o /app
 # Alpine (musl) runtime: small, patched quickly, non-root "app" user (UID 1654).
 # Replaces the Debian image whose OS packages Trivy flagged (security finding FF-SEC-05).
 FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine
+# Base images lag behind the distro's security fixes: pull them in at build time.
+RUN apk upgrade --no-cache
 WORKDIR /app
 COPY --from=build /app .
 USER app
