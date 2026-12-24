@@ -5,9 +5,9 @@ RUN dotnet restore src/FactoryFlow.Api/FactoryFlow.Api.csproj
 COPY src/ src/
 RUN dotnet publish src/FactoryFlow.Api/FactoryFlow.Api.csproj -c Release -o /app --no-restore
 
-# Chiseled = distroless Ubuntu: no shell, no package manager, non-root by default.
-# Removes the OS packages Trivy flagged in the Debian-based image (security finding FF-SEC-05).
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled
+# Alpine (musl) runtime: small, patched quickly, non-root "app" user (UID 1654).
+# Replaces the Debian image whose OS packages Trivy flagged (security finding FF-SEC-05).
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine
 WORKDIR /app
 COPY --from=build /app .
 USER app
