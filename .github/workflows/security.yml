@@ -60,10 +60,14 @@ jobs:
         run: |
           fail=0
           for img in $(docker compose images --format json | jq -r '.[] | select(.Repository | test("factoryflow")) | .Repository + ":" + .Tag' | sort -u); do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.1 image               --severity HIGH,CRITICAL --ignore-unfixed --no-progress --format json "$img" > /tmp/trivy.json
+            echo "::notice::scanning $img"
+            if ! docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.1 image                 --severity HIGH,CRITICAL --ignore-unfixed --no-progress --format json "$img" > /tmp/trivy.json 2> /tmp/trivy.err; then
+              tail -5 /tmp/trivy.err | while IFS= read -r line; do echo "::error::trivy $img: $line"; done
+              fail=1; continue
+            fi
             jq -r --arg img "$img" '.Results[]? | .Target as $t | .Vulnerabilities[]? | "::error::\($img) \($t): \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion) \(.Severity) \(.VulnerabilityID)"' /tmp/trivy.json | sort -u | head -30
             n=$(jq '[.Results[]?.Vulnerabilities[]?] | length' /tmp/trivy.json)
-            echo "$img: $n HIGH/CRITICAL fixable"
+            echo "::notice::$img: $n HIGH/CRITICAL fixable"
             [ "$n" = 0 ] || fail=1
           done
           exit $fail
