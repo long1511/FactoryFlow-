@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const apiUrl = process.env.API_URL ?? 'http://localhost:5080'
 
-// Security headers for every page (findings FF-SEC-03/04 in docs/SECURITY-ASSESSMENT.md).
+// Security headers for every page (findings FF-SEC-03/04 in security/ASSESSMENT.md).
 const securityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'X-Frame-Options', value: 'DENY' },

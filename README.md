@@ -143,7 +143,6 @@ Demo users (password `password123`): `planner@`, `operator@`, `admin@factoryflow
 | `deploy/monitoring/` | kube-prometheus-stack values and `PrometheusRule` alerts (degraded deployment, crash loop, memory near limit, backup failed / too old, volume almost full) |
 | `deploy/ansible/` | Playbook for a fresh Ubuntu 24.04 host: packages, automatic security updates, firewall, deploy user with limited sudo, SSH hardening, Docker with log rotation, nginx access log without static assets |
 | `scripts/` | `deploy.sh` (ordered rollout), `smoke-test.sh` (login → order → release → dashboard) |
-| `docs/RUNBOOK.md` | deploy, rollback, backup / restore, incident checklist |
 
 Pods run as non-root with a read-only root filesystem, dropped capabilities and seccomp; readiness checks the
 database while liveness only checks the process, so a database outage removes pods from rotation instead of

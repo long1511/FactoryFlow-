@@ -5,7 +5,7 @@ using System.Text;
 
 namespace FactoryFlow.Tests;
 
-/// <summary>Regression tests for the findings in docs/SECURITY-ASSESSMENT.md.</summary>
+/// <summary>Regression tests for the findings in security/ASSESSMENT.md.</summary>
 public class SecurityTests
 {
     private static string B64(string json) => Base64UrlEncoder(Encoding.UTF8.GetBytes(json));
