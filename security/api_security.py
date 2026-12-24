@@ -78,7 +78,7 @@ check("API8 swagger not exposed in production", call("GET", "/swagger/index.html
 
 # API4 Unrestricted Resource Consumption: login rate limit, not bypassable with a spoofed X-Forwarded-For
 codes = [call("POST", "/api/auth/login", {"email": "rate@factoryflow.test", "password": "x" * 8}, headers={"X-Forwarded-For": f"203.0.113.{i}"})[0] for i in range(12)]
-check("API4 login rate limit returns 429 even with spoofed X-Forwarded-For", 429 in codes, f"codes {codes}")
+check("API4 brute force on one account blocked despite spoofed X-Forwarded-For", 429 in codes[:7], f"codes {codes}")
 
 width = max(len(n) for n, _, _ in results)
 import os

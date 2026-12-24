@@ -87,11 +87,16 @@ app.UseExceptionHandler();
 app.Use(async (ctx, next) =>
 {
     // Defence in depth for API responses (JSON, never framed, never cached when they carry tokens or data).
-    var h = ctx.Response.Headers;
-    h["X-Content-Type-Options"] = "nosniff";
-    h["X-Frame-Options"] = "DENY";
-    h["Referrer-Policy"] = "no-referrer";
-    h["Cache-Control"] = "no-store";
+    // Set in OnStarting: the exception handler clears headers before writing ProblemDetails (finding FF-SEC-07).
+    ctx.Response.OnStarting(() =>
+    {
+        var h = ctx.Response.Headers;
+        h["X-Content-Type-Options"] = "nosniff";
+        h["X-Frame-Options"] = "DENY";
+        h["Referrer-Policy"] = "no-referrer";
+        h["Cache-Control"] = "no-store";
+        return Task.CompletedTask;
+    });
     await next();
 });
 app.UseStatusCodePages();

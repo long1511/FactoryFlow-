@@ -57,6 +57,37 @@ public class SecurityTests
         Assert.DoesNotContain("Exception", body);
     }
 
+    [Fact]
+    public async Task Error_responses_keep_security_headers()
+    {
+        await using var app = new TestApp();
+        var res = await (await app.As("planner")).GetAsync("/api/production-orders/LSX-NOPE");
+        Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
+        Assert.Equal("nosniff", res.Headers.GetValues("X-Content-Type-Options").Single());
+    }
+
+    [Fact]
+    public async Task Account_is_throttled_after_repeated_failures_even_from_other_ips()
+    {
+        await using var app = new TestApp();
+        var client = app.CreateClient();
+        for (var i = 0; i < 5; i++)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+            {
+                Content = JsonContent.Create(new { email = "operator@factoryflow.test", password = "wrong-password" }),
+            };
+            req.Headers.Add("X-Forwarded-For", $"203.0.113.{i}");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(req)).StatusCode);
+        }
+        // Even the right password is refused while the account is throttled ...
+        var locked = await client.PostAsJsonAsync("/api/auth/login", new { email = "operator@factoryflow.test", password = "password123" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, locked.StatusCode);
+        // ... and other accounts are not affected.
+        var other = await client.PostAsJsonAsync("/api/auth/login", new { email = "planner@factoryflow.test", password = "password123" });
+        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+    }
+
     private static class Base64Url
     {
         public static byte[] Decode(string s)

@@ -6,22 +6,41 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
 
 namespace FactoryFlow.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public class AuthController(AppDbContext db, TokenService tokens) : ControllerBase
+public class AuthController(AppDbContext db, TokenService tokens, IDistributedCache cache) : ControllerBase
 {
+    public const int MaxFailedLogins = 5;
+    public static readonly TimeSpan LockoutWindow = TimeSpan.FromMinutes(15);
+
     [HttpPost("login")]
     [AllowAnonymous]
     [EnableRateLimiting("login")]
     public async Task<ActionResult<TokenResponse>> Login(LoginRequest req, CancellationToken ct)
     {
-        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == req.Email.ToLower(), ct);
+        var email = req.Email.Trim().ToLowerInvariant();
+        // Per-account throttle (finding FF-SEC-08): the per-IP limiter can be dodged with a spoofed
+        // X-Forwarded-For when the app is reached without a proxy that overwrites it; the account key cannot.
+        // Applied to unknown emails too, so the response never reveals whether an account exists.
+        var key = $"login-fail:{email}";
+        var failures = int.TryParse(await cache.GetStringAsync(key, ct), out var n) ? n : 0;
+        if (failures >= MaxFailedLogins)
+            return Problem(title: "Đăng nhập sai quá nhiều lần, thử lại sau 15 phút", statusCode: StatusCodes.Status429TooManyRequests);
+
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
         // One message for unknown email and wrong password: no account enumeration.
         if (user is null || !BCrypt.Net.BCrypt.Verify(req.Password, user.PasswordHash))
+        {
+            await cache.SetStringAsync(key, (failures + 1).ToString(),
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = LockoutWindow }, ct);
             return Problem(title: "Email hoặc mật khẩu không đúng", statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        await cache.RemoveAsync(key, ct);
         return new TokenResponse(tokens.Create(user));
     }
 
