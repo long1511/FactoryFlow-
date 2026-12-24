@@ -4,6 +4,7 @@
 ![.NET](https://img.shields.io/badge/ASP.NET_Core-8-512BD4)
 ![Next.js](https://img.shields.io/badge/Next.js-14_+_TypeScript-black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
+![Security](https://github.com/long1511/FactoryFlow-/actions/workflows/security.yml/badge.svg)
 ![Deploy](https://github.com/long1511/FactoryFlow-/actions/workflows/deploy.yml/badge.svg)
 
 A digital-transformation style system for a furniture workshop: planners create **production orders**,
@@ -157,6 +158,14 @@ The **Deploy** workflow (`.github/workflows/deploy.yml`) runs on every push:
 4. **monitoring** – installs kube-prometheus-stack and checks Prometheus has loaded the alert rules.
 5. **ansible** – converges the playbook on a fresh Ubuntu container, runs it again and requires zero changes,
    then verifies `sshd -t`, `nginx -t`, `visudo -c` and the docker log rotation.
+
+## Security
+
+`.github/workflows/security.yml` runs on every push and weekly: gitleaks (secrets, full history), Semgrep (SAST),
+Trivy + npm audit + `dotnet list package --vulnerable` (SCA, repo and images), OWASP ZAP baseline (DAST) and
+`security/api_security.py`, 14 black-box checks mapped to the OWASP API Security Top 10 (JWT tampering, BFLA,
+mass assignment, brute force with spoofed `X-Forwarded-For`, error leakage, headers).
+Findings, evidence, CVSS and fixes are in [`security/ASSESSMENT.md`](security/ASSESSMENT.md).
 
 ## Tests
 
